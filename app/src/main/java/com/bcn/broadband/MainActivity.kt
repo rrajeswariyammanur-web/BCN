@@ -6,11 +6,13 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -23,6 +25,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import java.time.LocalDate
+import java.time.format.TextStyle
+import java.util.Locale
 
 private val Navy = Color(0xFF102A43)
 private val Blue = Color(0xFF1769AA)
@@ -35,9 +40,12 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private enum class AgentPage { MENU, CURRENT_MONTH }
+
 @Composable
 fun BCNApp() {
     var selectedRole by remember { mutableStateOf<String?>(null) }
+    var agentPage by remember { mutableStateOf(AgentPage.MENU) }
 
     MaterialTheme(
         colorScheme = lightColorScheme(
@@ -46,13 +54,22 @@ fun BCNApp() {
             background = Pale
         )
     ) {
-        if (selectedRole == null) {
-            WelcomeScreen(
+        when {
+            selectedRole == null -> WelcomeScreen(
                 onAdmin = { selectedRole = "Admin" },
-                onAgent = { selectedRole = "Collection Agents" }
+                onAgent = {
+                    selectedRole = "Collection Agents"
+                    agentPage = AgentPage.MENU
+                }
             )
-        } else {
-            RolePlaceholder(
+            selectedRole == "Collection Agents" && agentPage == AgentPage.CURRENT_MONTH ->
+                CurrentMonthCollectionScreen(onBack = { agentPage = AgentPage.MENU })
+            selectedRole == "Collection Agents" ->
+                CollectionAgentMenu(
+                    onBack = { selectedRole = null },
+                    onCurrentMonth = { agentPage = AgentPage.CURRENT_MONTH }
+                )
+            else -> RolePlaceholder(
                 role = selectedRole!!,
                 onBack = { selectedRole = null }
             )
@@ -171,6 +188,106 @@ fun RoleCard(
                 Text(subtitle, color = Color(0xFF64748B), fontSize = 12.sp)
             }
             Text("›", color = Blue, fontSize = 30.sp, fontWeight = FontWeight.Light)
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CollectionAgentMenu(onBack: () -> Unit, onCurrentMonth: () -> Unit) {
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Collection Agents") },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                }
+            )
+        },
+        containerColor = Pale
+    ) { padding ->
+        Column(
+            modifier = Modifier.fillMaxSize().padding(padding).padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Text("Collection", color = Navy, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            Surface(
+                modifier = Modifier.fillMaxWidth().clickable(onClick = onCurrentMonth),
+                shape = RoundedCornerShape(16.dp),
+                color = Color.White,
+                shadowElevation = 3.dp
+            ) {
+                Row(
+                    modifier = Modifier.padding(20.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Default.Groups, contentDescription = null, tint = Blue, modifier = Modifier.size(30.dp))
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("Current Month Collection", color = Navy, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        Text("View this month's customer collection list", color = Color(0xFF64748B), fontSize = 12.sp)
+                    }
+                    Text("›", color = Blue, fontSize = 28.sp)
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CurrentMonthCollectionScreen(onBack: () -> Unit) {
+    val month = remember {
+        LocalDate.now().month.getDisplayName(TextStyle.FULL, Locale.ENGLISH)
+    }
+    var refreshCount by remember { mutableIntStateOf(0) }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Current Month Collection") },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                },
+                actions = {
+                    IconButton(onClick = { refreshCount++ }) {
+                        Icon(Icons.Default.Refresh, contentDescription = "Refresh")
+                    }
+                }
+            )
+        },
+        containerColor = Pale
+    ) { padding ->
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().padding(padding).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            item {
+                Text(month, color = Navy, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                Text("Customer collection list", color = Color(0xFF64748B), fontSize = 13.sp)
+            }
+            item {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color.White,
+                    shadowElevation = 2.dp
+                ) {
+                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Secure data connection required", color = Navy, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        Text(
+                            "The collection screen is ready. We still need to configure secure access between this app and your Google Sheet before customer records can appear here.",
+                            color = Color(0xFF526579),
+                            fontSize = 13.sp
+                        )
+                        Text("Refresh requests: $refreshCount", color = Color(0xFF64748B), fontSize = 11.sp)
+                    }
+                }
+            }
         }
     }
 }

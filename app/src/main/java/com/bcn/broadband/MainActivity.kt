@@ -91,10 +91,10 @@ fun WelcomeScreen(onAdmin: () -> Unit, onAgent: () -> Unit) {
                 model = "https://raw.githubusercontent.com/rrajeswariyammanur-web/BCN/main/assets/bcn-broadband-logo.png",
                 contentDescription = "BCN Broadband logo",
                 modifier = Modifier
-                    .fillMaxWidth(0.72f)
-                    .height(150.dp)
-                    .background(Color.White, RoundedCornerShape(18.dp))
-                    .padding(12.dp)
+                    .fillMaxWidth(0.60f)
+                    .height(126.dp)
+                    .background(Color.White, RoundedCornerShape(14.dp))
+                    .padding(4.dp)
             )
             Spacer(Modifier.height(26.dp))
             Text(

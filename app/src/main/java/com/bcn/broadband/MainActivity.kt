@@ -17,6 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -70,6 +71,15 @@ fun WelcomeScreen(onAdmin: () -> Unit, onAgent: () -> Unit) {
                 )
             )
     ) {
+        AsyncImage(
+            model = "https://raw.githubusercontent.com/rrajeswariyammanur-web/BCN/main/assets/bcn-broadband-logo.png",
+            contentDescription = null,
+            modifier = Modifier
+                .fillMaxWidth(0.78f)
+                .height(220.dp)
+                .align(Alignment.Center)
+                .alpha(0.07f)
+        )
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -183,14 +193,27 @@ fun RolePlaceholder(role: String, onBack: () -> Unit) {
         },
         containerColor = Pale
     ) { padding ->
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
         ) {
+            AsyncImage(
+                model = "https://raw.githubusercontent.com/rrajeswariyammanur-web/BCN/main/assets/bcn-broadband-logo.png",
+                contentDescription = null,
+                modifier = Modifier
+                    .fillMaxWidth(0.78f)
+                    .height(220.dp)
+                    .align(Alignment.Center)
+                    .alpha(0.07f)
+            )
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
             Text(role, color = Navy, fontSize = 25.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(12.dp))
             Text(
@@ -200,7 +223,8 @@ fun RolePlaceholder(role: String, onBack: () -> Unit) {
                 fontSize = 15.sp
             )
             Spacer(Modifier.height(24.dp))
-            OutlinedButton(onClick = onBack) { Text("Back to home") }
+                OutlinedButton(onClick = onBack) { Text("Back to home") }
+            }
         }
     }
 }

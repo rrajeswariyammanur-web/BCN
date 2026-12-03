@@ -93,8 +93,6 @@ fun WelcomeScreen(onAdmin: () -> Unit, onAgent: () -> Unit) {
                 modifier = Modifier
                     .fillMaxWidth(0.60f)
                     .height(126.dp)
-                    .background(Color.White, RoundedCornerShape(14.dp))
-                    .padding(4.dp)
             )
             Spacer(Modifier.height(26.dp))
             Text(
@@ -214,15 +212,15 @@ fun RolePlaceholder(role: String, onBack: () -> Unit) {
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
-            Text(role, color = Navy, fontSize = 25.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(12.dp))
-            Text(
-                text = "This section is reserved for the $role features. We will add the login and functions after you share the detailed requirements.",
-                color = Color(0xFF526579),
-                textAlign = TextAlign.Center,
-                fontSize = 15.sp
-            )
-            Spacer(Modifier.height(24.dp))
+                Text(role, color = Navy, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    text = "This section is reserved for the $role features. We will add the login and functions after you share the detailed requirements.",
+                    color = Color(0xFF526579),
+                    textAlign = TextAlign.Center,
+                    fontSize = 15.sp
+                )
+                Spacer(Modifier.height(24.dp))
                 OutlinedButton(onClick = onBack) { Text("Back to home") }
             }
         }

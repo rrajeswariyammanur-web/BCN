@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "548749950271",
+    "project_id": "bcn-broadband",
+    "storage_bucket": "bcn-broadband.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:548749950271:android:e457fb49381523caf8678a",
+        "android_client_info": {
+          "package_name": "com.bcn.broadband"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCSUpWhm32w13kbGQs58LtIAIULjkFz24k"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

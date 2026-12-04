@@ -39,12 +39,13 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class AgentPage { MENU, SEARCH_CUSTOMER }
+private enum class AgentPage { MENU, SEARCH_CUSTOMER, CUSTOMER_DETAILS }
 
 @Composable
 fun BCNApp() {
     var selectedRole by remember { mutableStateOf<String?>(null) }
     var agentPage by remember { mutableStateOf(AgentPage.MENU) }
+    var selectedCustomerStb by remember { mutableStateOf<String?>(null) }
 
     MaterialTheme(
         colorScheme = lightColorScheme(
@@ -61,8 +62,19 @@ fun BCNApp() {
                     agentPage = AgentPage.MENU
                 }
             )
+            selectedRole == "Collection Agents" && agentPage == AgentPage.CUSTOMER_DETAILS ->
+                CustomerDetailsScreen(
+                    stbNumber = selectedCustomerStb.orEmpty(),
+                    onBack = { agentPage = AgentPage.SEARCH_CUSTOMER }
+                )
             selectedRole == "Collection Agents" && agentPage == AgentPage.SEARCH_CUSTOMER ->
-                SearchCustomerScreen(onBack = { agentPage = AgentPage.MENU })
+                SearchCustomerScreen(
+                    onBack = { agentPage = AgentPage.MENU },
+                    onCustomerSelected = { customer ->
+                        selectedCustomerStb = customer.stbNumber
+                        agentPage = AgentPage.CUSTOMER_DETAILS
+                    }
+                )
             selectedRole == "Collection Agents" ->
                 CollectionAgentMenu(
                     onBack = { selectedRole = null },
@@ -269,7 +281,10 @@ private data class CustomerSearchResult(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SearchCustomerScreen(onBack: () -> Unit) {
+private fun SearchCustomerScreen(
+    onBack: () -> Unit,
+    onCustomerSelected: (CustomerSearchResult) -> Unit
+) {
     var searchValue by remember { mutableStateOf("") }
     var results by remember { mutableStateOf<List<CustomerSearchResult>>(emptyList()) }
     var resultCount by remember { mutableStateOf<Int?>(null) }
@@ -436,7 +451,7 @@ private fun SearchCustomerScreen(onBack: () -> Unit) {
                             Surface(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { selectedCustomer = customer },
+                                    .clickable { onCustomerSelected(customer) },
                                 shape = RoundedCornerShape(14.dp),
                                 color = Color.White.copy(alpha = 0.96f),
                                 shadowElevation = 2.dp,
@@ -467,19 +482,199 @@ private fun SearchCustomerScreen(onBack: () -> Unit) {
                     Text("No matching customer records found.", color = Color(0xFF526579))
                 }
 
-                selectedCustomer?.let { customer ->
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp),
-                        color = Color(0xFFE8F2FB)
-                    ) {
-                        Text(
-                            text = "Selected: ${customer.customerName} (STB: ${customer.stbNumber})",
-                            modifier = Modifier.padding(12.dp),
-                            color = Navy,
-                            fontWeight = FontWeight.Medium,
-                            fontSize = 13.sp
+            }
+        }
+    }
+}
+
+
+private data class CustomerDetailField(
+    val label: String,
+    val value: String
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CustomerDetailsScreen(
+    stbNumber: String,
+    onBack: () -> Unit
+) {
+    var details by remember(stbNumber) { mutableStateOf<List<CustomerDetailField>>(emptyList()) }
+    var isLoading by remember(stbNumber) { mutableStateOf(true) }
+    var errorMessage by remember(stbNumber) { mutableStateOf<String?>(null) }
+    val executor = remember { java.util.concurrent.Executors.newSingleThreadExecutor() }
+    val mainHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
+
+    DisposableEffect(Unit) {
+        onDispose { executor.shutdownNow() }
+    }
+
+    LaunchedEffect(stbNumber) {
+        isLoading = true
+        errorMessage = null
+        executor.execute {
+            try {
+                val encodedStb = java.net.URLEncoder.encode(stbNumber, "UTF-8")
+                val requestUrl = java.net.URL(
+                    "$BCN_SEARCH_API_URL?action=details&q=$encodedStb"
+                )
+                val connection = requestUrl.openConnection() as java.net.HttpURLConnection
+                connection.requestMethod = "GET"
+                connection.connectTimeout = 20000
+                connection.readTimeout = 20000
+                connection.setRequestProperty("Accept", "application/json")
+
+                val responseCode = connection.responseCode
+                val responseText = (
+                    if (responseCode in 200..299) connection.inputStream
+                    else connection.errorStream
+                )?.bufferedReader()?.use { it.readText() }.orEmpty()
+                connection.disconnect()
+
+                if (responseCode !in 200..299) {
+                    throw IllegalStateException("Server returned HTTP $responseCode")
+                }
+
+                val json = org.json.JSONObject(responseText)
+                if (!json.optBoolean("success", false)) {
+                    throw IllegalStateException(
+                        json.optString("error", "Unable to load customer details.")
+                    )
+                }
+                if (!json.optBoolean("found", false)) {
+                    throw IllegalStateException(
+                        json.optString("error", "Customer details not found.")
+                    )
+                }
+
+                val jsonDetails = json.optJSONArray("details")
+                    ?: throw IllegalStateException("Customer details were not returned.")
+                val fields = mutableListOf<CustomerDetailField>()
+                for (index in 0 until jsonDetails.length()) {
+                    val item = jsonDetails.getJSONObject(index)
+                    fields.add(
+                        CustomerDetailField(
+                            label = item.optString("label"),
+                            value = item.optString("value")
                         )
+                    )
+                }
+
+                mainHandler.post {
+                    details = fields
+                    isLoading = false
+                }
+            } catch (exception: Exception) {
+                mainHandler.post {
+                    errorMessage = exception.message
+                        ?: "Unable to connect. Please try again."
+                    isLoading = false
+                }
+            }
+        }
+    }
+
+    WatermarkedPage {
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    title = { Text("Customer Details") },
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent)
+                )
+            },
+            containerColor = Color.Transparent
+        ) { padding ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "STB: $stbNumber",
+                    color = Navy,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold
+                )
+
+                when {
+                    isLoading -> {
+                        Box(
+                            modifier = Modifier.fillMaxWidth().weight(1f),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                CircularProgressIndicator()
+                                Spacer(Modifier.height(10.dp))
+                                Text("Loading customer details...", color = Color(0xFF526579))
+                            }
+                        }
+                    }
+                    errorMessage != null -> {
+                        Text(
+                            text = errorMessage.orEmpty(),
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.padding(8.dp)
+                        )
+                    }
+                    else -> {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(Navy, RoundedCornerShape(topStart = 10.dp, topEnd = 10.dp))
+                                .padding(horizontal = 12.dp, vertical = 11.dp)
+                        ) {
+                            Text(
+                                "Field",
+                                modifier = Modifier.weight(1f),
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                "Value",
+                                modifier = Modifier.weight(1.2f),
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        androidx.compose.foundation.lazy.LazyColumn(
+                            modifier = Modifier.fillMaxWidth().weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(1.dp)
+                        ) {
+                            items(details.size) { index ->
+                                val field = details[index]
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(
+                                            if (index % 2 == 0) Color.White.copy(alpha = 0.97f)
+                                            else Color(0xFFEAF1F7).copy(alpha = 0.97f)
+                                        )
+                                        .padding(horizontal = 12.dp, vertical = 13.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = field.label,
+                                        modifier = Modifier.weight(1f),
+                                        color = Navy,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = field.value,
+                                        modifier = Modifier.weight(1.2f),
+                                        color = Color(0xFF334E68),
+                                        fontSize = 13.sp
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }

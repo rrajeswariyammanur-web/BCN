@@ -258,10 +258,105 @@ private fun CollectionAgentMenu(onBack: () -> Unit, onSearchCustomer: () -> Unit
     }
 }
 
+private const val BCN_SEARCH_API_URL =
+    "https://script.google.com/macros/s/AKfycbyPTViTFjjlE9ZgEMhbmofHP-Qr9oFPUwT9SvPrgIas8uTMScsZM9b-Ac9tWL5WUcrc8g/exec"
+
+private data class CustomerSearchResult(
+    val customerName: String,
+    val mobileNumber: String,
+    val stbNumber: String
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SearchCustomerScreen(onBack: () -> Unit) {
     var searchValue by remember { mutableStateOf("") }
+    var results by remember { mutableStateOf<List<CustomerSearchResult>>(emptyList()) }
+    var resultCount by remember { mutableStateOf<Int?>(null) }
+    var isLoading by remember { mutableStateOf(false) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var selectedCustomer by remember { mutableStateOf<CustomerSearchResult?>(null) }
+    val executor = remember { java.util.concurrent.Executors.newSingleThreadExecutor() }
+    val mainHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
+
+    DisposableEffect(Unit) {
+        onDispose { executor.shutdownNow() }
+    }
+
+    fun searchCustomer() {
+        val query = searchValue.trim()
+        if (query.isEmpty()) {
+            errorMessage = "Please enter an STB number or mobile number."
+            results = emptyList()
+            resultCount = null
+            return
+        }
+
+        isLoading = true
+        errorMessage = null
+        results = emptyList()
+        resultCount = null
+        selectedCustomer = null
+
+        executor.execute {
+            try {
+                val encodedQuery = java.net.URLEncoder.encode(query, "UTF-8")
+                val requestUrl = java.net.URL(
+                    "$BCN_SEARCH_API_URL?action=search&q=$encodedQuery"
+                )
+                val connection = requestUrl.openConnection() as java.net.HttpURLConnection
+                connection.requestMethod = "GET"
+                connection.connectTimeout = 20000
+                connection.readTimeout = 20000
+                connection.setRequestProperty("Accept", "application/json")
+
+                val responseCode = connection.responseCode
+                val responseText = (
+                    if (responseCode in 200..299) connection.inputStream
+                    else connection.errorStream
+                )?.bufferedReader()?.use { it.readText() }.orEmpty()
+                connection.disconnect()
+
+                if (responseCode !in 200..299) {
+                    throw IllegalStateException("Server returned HTTP $responseCode")
+                }
+
+                val json = org.json.JSONObject(responseText)
+                if (!json.optBoolean("success", false)) {
+                    throw IllegalStateException(
+                        json.optString("error", "Unable to search customers.")
+                    )
+                }
+
+                val jsonRows = json.optJSONArray("rows")
+                val customers = mutableListOf<CustomerSearchResult>()
+                if (jsonRows != null) {
+                    for (index in 0 until jsonRows.length()) {
+                        val item = jsonRows.getJSONObject(index)
+                        customers.add(
+                            CustomerSearchResult(
+                                customerName = item.optString("customerName"),
+                                mobileNumber = item.optString("mobileNumber"),
+                                stbNumber = item.optString("stbNumber")
+                            )
+                        )
+                    }
+                }
+
+                mainHandler.post {
+                    results = customers
+                    resultCount = json.optInt("count", customers.size)
+                    isLoading = false
+                }
+            } catch (exception: Exception) {
+                mainHandler.post {
+                    errorMessage = exception.message
+                        ?: "Unable to connect. Please try again."
+                    isLoading = false
+                }
+            }
+        }
+    }
 
     WatermarkedPage {
         Scaffold(
@@ -283,7 +378,7 @@ private fun SearchCustomerScreen(onBack: () -> Unit) {
                     .fillMaxSize()
                     .padding(padding)
                     .padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Text(
                     text = "Search Customer",
@@ -293,18 +388,99 @@ private fun SearchCustomerScreen(onBack: () -> Unit) {
                 )
                 OutlinedTextField(
                     value = searchValue,
-                    onValueChange = { searchValue = it },
+                    onValueChange = {
+                        searchValue = it
+                        errorMessage = null
+                    },
                     modifier = Modifier.fillMaxWidth(),
                     placeholder = { Text("Enter STB Number/Mobile Number") },
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp)
                 )
                 Button(
-                    onClick = { /* Search action will be connected to Apps Script next. */ },
+                    onClick = { searchCustomer() },
+                    enabled = !isLoading,
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp)
                 ) {
-                    Text("Submit", modifier = Modifier.padding(vertical = 4.dp))
+                    if (isLoading) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = Color.White
+                        )
+                        Spacer(Modifier.width(10.dp))
+                    }
+                    Text(if (isLoading) "Searching..." else "Submit", modifier = Modifier.padding(vertical = 4.dp))
+                }
+
+                errorMessage?.let {
+                    Text(it, color = MaterialTheme.colorScheme.error, fontSize = 14.sp)
+                }
+
+                resultCount?.let { count ->
+                    Text(
+                        text = "$count matching STB record(s) found",
+                        color = Navy,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+
+                if (results.isNotEmpty()) {
+                    androidx.compose.foundation.lazy.LazyColumn(
+                        modifier = Modifier.fillMaxWidth().weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        items(results.size) { index ->
+                            val customer = results[index]
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { selectedCustomer = customer },
+                                shape = RoundedCornerShape(14.dp),
+                                color = Color.White.copy(alpha = 0.96f),
+                                shadowElevation = 2.dp,
+                                border = if (selectedCustomer == customer)
+                                    androidx.compose.foundation.BorderStroke(1.dp, Blue)
+                                else null
+                            ) {
+                                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    Text(
+                                        customer.customerName,
+                                        color = Navy,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 16.sp
+                                    )
+                                    Text("Mobile: ${customer.mobileNumber}", color = Color(0xFF526579), fontSize = 13.sp)
+                                    Text("STB: ${customer.stbNumber}", color = Color(0xFF526579), fontSize = 13.sp)
+                                    Text(
+                                        if (selectedCustomer == customer) "Selected" else "Tap to select",
+                                        color = Blue,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else if (resultCount == 0) {
+                    Text("No matching customer records found.", color = Color(0xFF526579))
+                }
+
+                selectedCustomer?.let { customer ->
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color(0xFFE8F2FB)
+                    ) {
+                        Text(
+                            text = "Selected: ${customer.customerName} (STB: ${customer.stbNumber})",
+                            modifier = Modifier.padding(12.dp),
+                            color = Navy,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 13.sp
+                        )
+                    }
                 }
             }
         }

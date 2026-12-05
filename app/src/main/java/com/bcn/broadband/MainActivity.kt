@@ -20,6 +20,9 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.KeyboardOptions
+import androidx.compose.ui.text.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -39,13 +42,14 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class AgentPage { MENU, SEARCH_CUSTOMER, CUSTOMER_DETAILS }
+private enum class AgentPage { LOGIN, MENU, SEARCH_CUSTOMER, CUSTOMER_DETAILS }
 
 @Composable
 fun BCNApp() {
     var selectedRole by remember { mutableStateOf<String?>(null) }
     var agentPage by remember { mutableStateOf(AgentPage.MENU) }
     var selectedCustomerStb by remember { mutableStateOf<String?>(null) }
+    var loggedInAgentUserId by remember { mutableStateOf<String?>(null) }
 
     MaterialTheme(
         colorScheme = lightColorScheme(
@@ -59,9 +63,18 @@ fun BCNApp() {
                 onAdmin = { selectedRole = "Admin" },
                 onAgent = {
                     selectedRole = "Collection Agents"
-                    agentPage = AgentPage.MENU
+                    loggedInAgentUserId = null
+                    agentPage = AgentPage.LOGIN
                 }
             )
+            selectedRole == "Collection Agents" && agentPage == AgentPage.LOGIN ->
+                AgentLoginScreen(
+                    onBack = { selectedRole = null },
+                    onLoginSuccess = { userId ->
+                        loggedInAgentUserId = userId
+                        agentPage = AgentPage.MENU
+                    }
+                )
             selectedRole == "Collection Agents" && agentPage == AgentPage.CUSTOMER_DETAILS ->
                 CustomerDetailsScreen(
                     stbNumber = selectedCustomerStb.orEmpty(),
@@ -77,7 +90,11 @@ fun BCNApp() {
                 )
             selectedRole == "Collection Agents" ->
                 CollectionAgentMenu(
-                    onBack = { selectedRole = null },
+                    onBack = {
+                        selectedRole = null
+                        loggedInAgentUserId = null
+                        agentPage = AgentPage.LOGIN
+                    },
                     onSearchCustomer = { agentPage = AgentPage.SEARCH_CUSTOMER }
                 )
             else -> RolePlaceholder(
@@ -272,6 +289,211 @@ private fun CollectionAgentMenu(onBack: () -> Unit, onSearchCustomer: () -> Unit
 
 private const val BCN_SEARCH_API_URL =
     "https://script.google.com/macros/s/AKfycbyPTViTFjjlE9ZgEMhbmofHP-Qr9oFPUwT9SvPrgIas8uTMScsZM9b-Ac9tWL5WUcrc8g/exec"
+
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AgentLoginScreen(
+    onBack: () -> Unit,
+    onLoginSuccess: (String) -> Unit
+) {
+    var userId by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var isLoading by remember { mutableStateOf(false) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+    val executor = remember { java.util.concurrent.Executors.newSingleThreadExecutor() }
+    val mainHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
+
+    DisposableEffect(Unit) {
+        onDispose { executor.shutdownNow() }
+    }
+
+    fun login() {
+        val enteredUserId = userId.trim()
+        val enteredPassword = password
+        if (enteredUserId.isEmpty() || enteredPassword.isEmpty()) {
+            errorMessage = "Please enter both User ID and Password."
+            return
+        }
+
+        isLoading = true
+        errorMessage = null
+        executor.execute {
+            try {
+                val payload = org.json.JSONObject()
+                    .put("action", "login")
+                    .put("userId", enteredUserId)
+                    .put("password", enteredPassword)
+                    .toString()
+                val connection = (java.net.URL(BCN_SEARCH_API_URL).openConnection()
+                    as java.net.HttpURLConnection)
+                connection.requestMethod = "POST"
+                connection.doOutput = true
+                connection.instanceFollowRedirects = false
+                connection.connectTimeout = 20000
+                connection.readTimeout = 20000
+                connection.setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                connection.setRequestProperty("Accept", "application/json")
+                connection.outputStream.use { output ->
+                    output.write(payload.toByteArray(Charsets.UTF_8))
+                }
+
+                var responseCode = connection.responseCode
+                var responseText = if (responseCode in 200..299) {
+                    connection.inputStream.bufferedReader().use { it.readText() }
+                } else {
+                    connection.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                }
+
+                // Apps Script ContentService may redirect the POST response to a
+                // googleusercontent URL. Follow that redirect with GET so the
+                // original POST is not accidentally submitted a second time.
+                if (responseCode in 300..399) {
+                    val redirectUrl = connection.getHeaderField("Location")
+                        ?: throw IllegalStateException("Login response redirect was missing.")
+                    connection.disconnect()
+                    val redirected = (java.net.URL(redirectUrl).openConnection()
+                        as java.net.HttpURLConnection)
+                    redirected.requestMethod = "GET"
+                    redirected.connectTimeout = 20000
+                    redirected.readTimeout = 20000
+                    responseCode = redirected.responseCode
+                    responseText = if (responseCode in 200..299) {
+                        redirected.inputStream.bufferedReader().use { it.readText() }
+                    } else {
+                        redirected.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                    }
+                    redirected.disconnect()
+                } else {
+                    connection.disconnect()
+                }
+
+                if (responseCode !in 200..299) {
+                    throw IllegalStateException("Unable to contact login service (HTTP $responseCode).")
+                }
+
+                val json = org.json.JSONObject(responseText)
+                if (!json.optBoolean("success", false) ||
+                    !json.optBoolean("authenticated", false)
+                ) {
+                    val message = json.optString("error", "Invalid User ID or Password.")
+                    throw IllegalStateException(message)
+                }
+
+                val authenticatedUserId = json.optString("userId", enteredUserId)
+                mainHandler.post {
+                    isLoading = false
+                    password = ""
+                    onLoginSuccess(authenticatedUserId)
+                }
+            } catch (exception: Exception) {
+                mainHandler.post {
+                    errorMessage = exception.message ?: "Unable to connect. Please try again."
+                    isLoading = false
+                }
+            }
+        }
+    }
+
+    WatermarkedPage {
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    title = { Text("Agent Login") },
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent)
+                )
+            },
+            containerColor = Color.Transparent
+        ) { padding ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+                    .padding(horizontal = 24.dp, vertical = 20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(22.dp),
+                    color = Color.White.copy(alpha = 0.96f),
+                    shadowElevation = 4.dp
+                ) {
+                    Column(
+                        modifier = Modifier.padding(24.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
+                        Text(
+                            "Collection Agent Login",
+                            color = Navy,
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            "Sign in using the User ID and Password provided by Admin.",
+                            color = Color(0xFF64748B),
+                            fontSize = 13.sp
+                        )
+                        OutlinedTextField(
+                            value = userId,
+                            onValueChange = {
+                                userId = it
+                                errorMessage = null
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("User ID") },
+                            singleLine = true,
+                            enabled = !isLoading,
+                            shape = RoundedCornerShape(12.dp)
+                        )
+                        OutlinedTextField(
+                            value = password,
+                            onValueChange = {
+                                password = it
+                                errorMessage = null
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("Password") },
+                            singleLine = true,
+                            enabled = !isLoading,
+                            visualTransformation = PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                            shape = RoundedCornerShape(12.dp)
+                        )
+                        if (errorMessage != null) {
+                            Text(
+                                text = errorMessage.orEmpty(),
+                                color = MaterialTheme.colorScheme.error,
+                                fontSize = 13.sp
+                            )
+                        }
+                        Button(
+                            onClick = { login() },
+                            enabled = !isLoading,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            if (isLoading) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = Color.White
+                                )
+                                Spacer(Modifier.width(10.dp))
+                            }
+                            Text(if (isLoading) "Signing in..." else "Login")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
 
 private data class CustomerSearchResult(
     val customerName: String,

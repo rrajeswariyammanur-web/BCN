@@ -1298,6 +1298,68 @@ private data class AdminPaymentRow(
     val area: String
 )
 
+
+private fun xmlEscape(value: String): String =
+    value.replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace("\"", "&quot;")
+        .replace("'", "&apos;")
+
+private fun writePaymentWorkbook(
+    output: java.io.OutputStream,
+    reportTitle: String,
+    rows: List<AdminPaymentRow>
+) {
+    val allRows = mutableListOf(
+        listOf("BCN BROADBAND - PAYMENT REPORT"),
+        listOf(reportTitle),
+        listOf("Customer Name", "STB Number", "Mobile Number", "Area")
+    )
+    rows.forEach { allRows.add(listOf(it.customerName, it.stbNumber, it.mobileNumber, it.area)) }
+
+    fun columnName(index: Int): String {
+        var n = index + 1
+        val result = StringBuilder()
+        while (n > 0) {
+            val remainder = (n - 1) % 26
+            result.insert(0, ('A'.code + remainder).toChar())
+            n = (n - 1) / 26
+        }
+        return result.toString()
+    }
+
+    val sheetXml = StringBuilder()
+    sheetXml.append("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>""")
+    sheetXml.append("""<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>""")
+    allRows.forEachIndexed { rowIndex, values ->
+        val excelRow = rowIndex + 1
+        sheetXml.append("""<row r="\${excelRow}">""")
+        values.forEachIndexed { columnIndex, value ->
+            val cellRef = columnName(columnIndex) + excelRow
+            val style = if (rowIndex == 0 || rowIndex == 2) """ s="1"""" else ""
+            sheetXml.append("""<c r="\${cellRef}" t="inlineStr"\${style}><is><t xml:space="preserve">\${xmlEscape(value)}</t></is></c>""")
+        }
+        sheetXml.append("</row>")
+    }
+    sheetXml.append("</sheetData></worksheet>")
+
+    val zip = java.util.zip.ZipOutputStream(output)
+    fun addEntry(name: String, content: String) {
+        zip.putNextEntry(java.util.zip.ZipEntry(name))
+        zip.write(content.toByteArray(Charsets.UTF_8))
+        zip.closeEntry()
+    }
+
+    addEntry("[Content_Types].xml", """<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>""")
+    addEntry("_rels/.rels", """<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>""")
+    addEntry("xl/workbook.xml", """<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Payment Report" sheetId="1" r:id="rId1"/></sheets></workbook>""")
+    addEntry("xl/_rels/workbook.xml.rels", """<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>""")
+    addEntry("xl/worksheets/sheet1.xml", sheetXml.toString())
+    zip.finish()
+    zip.flush()
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AdminDashboardScreen(adminUserId: String, onPayments: () -> Unit, onBack: () -> Unit) {
@@ -1351,6 +1413,23 @@ private fun AdminPaymentsScreen(onBack: () -> Unit) {
     val mainHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
     var pdfRows by remember { mutableStateOf<List<AdminPaymentRow>>(emptyList()) }
     var pdfTitle by remember { mutableStateOf("") }
+    var excelRows by remember { mutableStateOf<List<AdminPaymentRow>>(emptyList()) }
+    var excelTitle by remember { mutableStateOf("") }
+
+    val excelLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    ) { uri ->
+        if (uri != null) {
+            try {
+                context.contentResolver.openOutputStream(uri)?.use { stream ->
+                    writePaymentWorkbook(stream, excelTitle + " | Total: " + excelRows.size, excelRows)
+                } ?: throw IllegalStateException("Unable to write the Excel file.")
+                android.widget.Toast.makeText(context, "Excel file saved successfully.", android.widget.Toast.LENGTH_SHORT).show()
+            } catch (e: Exception) {
+                android.widget.Toast.makeText(context, e.message ?: "Unable to create Excel file.", android.widget.Toast.LENGTH_LONG).show()
+            }
+        }
+    }
 
     val pdfLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/pdf")
@@ -1498,6 +1577,16 @@ private fun AdminPaymentsScreen(onBack: () -> Unit) {
                         }
                     ) {
                         Text("PDF", color = Color(0xFFB42318), fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
+                    }
+                    IconButton(
+                        enabled = !isLoading && errorMessage == null,
+                        onClick = {
+                            excelRows = rows.toList()
+                            excelTitle = selectedPeriod + " - " + selectedType
+                            excelLauncher.launch("BCN_" + selectedPeriod + "_" + selectedType + ".xlsx")
+                        }
+                    ) {
+                        Text("XLSX", color = Color(0xFF16803C), fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
                     }
                 }
                 when {

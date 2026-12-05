@@ -929,13 +929,14 @@ private fun PaymentScreen(
     val mobileNumber = customerValue("Mobile Number")
     val stbNumber = customerValue("STB Number")
     val area = customerValue("Area")
+    var bill by remember { mutableStateOf("") }
     var remarks by remember { mutableStateOf("") }
     var amount by remember { mutableStateOf("") }
     var selectedMonth by remember { mutableStateOf("") }
     var monthMenuExpanded by remember { mutableStateOf(false) }
     var isSubmitting by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
-    val months = listOf("JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE", "JULY", "AUGUST", "SEPTEMBER", "OCTOBER", "NOVEMBER", "DECEMBER")
+    val months = listOf("JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE", "JULY", "AUGUST", "SEPTEMBER", "OCTOBER", "NOVEMBER", "DECEMBER", "YEAR")
     val executor = remember { java.util.concurrent.Executors.newSingleThreadExecutor() }
     val mainHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
     DisposableEffect(Unit) { onDispose { executor.shutdownNow() } }
@@ -960,6 +961,7 @@ private fun PaymentScreen(
                     .put("area", area)
                     .put("agentUserId", agentUserId)
                     .put("amount", amountValue)
+                    .put("bill", bill.trim())
                     .put("remarks", remarks.trim())
                     .put("month", selectedMonth)
                     .toString()
@@ -1023,6 +1025,13 @@ private fun PaymentScreen(
                         Text("Agent ID: $agentUserId", color = Color(0xFF526579), fontSize = 13.sp)
                     }
                 }
+                OutlinedTextField(
+                    value = bill,
+                    onValueChange = { bill = it; errorMessage = null },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Bill") },
+                    singleLine = true, enabled = !isSubmitting, shape = RoundedCornerShape(12.dp)
+                )
                 OutlinedTextField(
                     value = remarks,
                     onValueChange = { if (it.length <= 100) { remarks = it; errorMessage = null } },

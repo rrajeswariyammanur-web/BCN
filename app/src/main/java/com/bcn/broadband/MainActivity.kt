@@ -3,6 +3,8 @@ package com.bcn.broadband
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -27,6 +29,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalContext
 import coil.compose.AsyncImage
 
 private const val BCN_LOGO_URL =
@@ -66,6 +69,7 @@ fun BCNApp() {
     }
     var loggedInAgentUserId by rememberSaveable { mutableStateOf<String?>(null) }
     var loggedInAdminUserId by rememberSaveable { mutableStateOf<String?>(null) }
+    var adminPage by rememberSaveable { mutableStateOf("DASHBOARD") }
 
     MaterialTheme(
         colorScheme = lightColorScheme(
@@ -88,10 +92,13 @@ fun BCNApp() {
                     onBack = { selectedRole = null; loggedInAdminUserId = null },
                     onLoginSuccess = { userId -> loggedInAdminUserId = userId }
                 )
+            selectedRole == "Admin" && loggedInAdminUserId != null && adminPage == "PAYMENTS" ->
+                AdminPaymentsScreen(onBack = { adminPage = "DASHBOARD" })
             selectedRole == "Admin" && loggedInAdminUserId != null ->
-                RolePlaceholder(
-                    role = "Admin Dashboard",
-                    onBack = { selectedRole = null; loggedInAdminUserId = null }
+                AdminDashboardScreen(
+                    adminUserId = loggedInAdminUserId.orEmpty(),
+                    onPayments = { adminPage = "PAYMENTS" },
+                    onBack = { selectedRole = null; loggedInAdminUserId = null; adminPage = "DASHBOARD" }
                 )
             selectedRole == "Collection Agents" && agentPage == AgentPage.LOGIN ->
                 AgentLoginScreen(
@@ -1278,6 +1285,247 @@ fun RolePlaceholder(role: String, onBack: () -> Unit) {
                 )
                 Spacer(Modifier.height(24.dp))
                 OutlinedButton(onClick = onBack) { Text("Back to home") }
+            }
+        }
+    }
+}
+
+
+private data class AdminPaymentRow(
+    val customerName: String,
+    val stbNumber: String,
+    val mobileNumber: String,
+    val area: String
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AdminDashboardScreen(adminUserId: String, onPayments: () -> Unit, onBack: () -> Unit) {
+    WatermarkedPage {
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    title = { Text("Admin Dashboard") },
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent)
+                )
+            },
+            containerColor = Color.Transparent
+        ) { padding ->
+            Column(Modifier.fillMaxSize().padding(padding).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Text("Welcome, " + adminUserId, color = Navy, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                Surface(
+                    modifier = Modifier.fillMaxWidth().clickable(onClick = onPayments),
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color.White.copy(alpha = 0.96f),
+                    shadowElevation = 3.dp
+                ) {
+                    Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Payments", modifier = Modifier.weight(1f), color = Navy, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                        Text("›", color = Blue, fontSize = 28.sp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AdminPaymentsScreen(onBack: () -> Unit) {
+    val periods = listOf("JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE", "JULY", "AUGUST", "SEPTEMBER", "OCTOBER", "NOVEMBER", "DECEMBER", "YEAR")
+    val types = listOf("PENDING", "NONPENDING")
+    var selectedPeriod by rememberSaveable { mutableStateOf("JANUARY") }
+    var selectedType by rememberSaveable { mutableStateOf("PENDING") }
+    var periodExpanded by remember { mutableStateOf(false) }
+    var typeExpanded by remember { mutableStateOf(false) }
+    var rows by remember { mutableStateOf<List<AdminPaymentRow>>(emptyList()) }
+    var isLoading by remember { mutableStateOf(true) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
+    val executor = remember { java.util.concurrent.Executors.newSingleThreadExecutor() }
+    val mainHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
+    var pdfRows by remember { mutableStateOf<List<AdminPaymentRow>>(emptyList()) }
+    var pdfTitle by remember { mutableStateOf("") }
+
+    val pdfLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri ->
+        if (uri != null) {
+            try {
+                val pdf = android.graphics.pdf.PdfDocument()
+                val normal = android.graphics.Paint().apply {
+                    color = android.graphics.Color.BLACK
+                    textSize = 9f
+                    isAntiAlias = true
+                }
+                val heading = android.graphics.Paint(normal).apply {
+                    textSize = 16f
+                    typeface = android.graphics.Typeface.DEFAULT_BOLD
+                }
+                val pageWidth = 595
+                val pageHeight = 842
+                val perPage = 34
+                val pageCount = maxOf(1, (pdfRows.size + perPage - 1) / perPage)
+                for (pageNumber in 0 until pageCount) {
+                    val page = pdf.startPage(android.graphics.pdf.PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNumber + 1).create())
+                    val canvas = page.canvas
+                    canvas.drawText("BCN BROADBAND - PAYMENT REPORT", 32f, 38f, heading)
+                    canvas.drawText(pdfTitle + " | Total: " + pdfRows.size, 32f, 59f, normal)
+                    canvas.drawText("Customer Name", 32f, 86f, normal)
+                    canvas.drawText("STB Number", 260f, 86f, normal)
+                    canvas.drawText("Mobile Number", 360f, 86f, normal)
+                    canvas.drawText("Area", 485f, 86f, normal)
+                    canvas.drawLine(32f, 94f, 560f, 94f, normal)
+                    val start = pageNumber * perPage
+                    val end = minOf(pdfRows.size, start + perPage)
+                    var y = 114f
+                    for (i in start until end) {
+                        val row = pdfRows[i]
+                        canvas.drawText(row.customerName.take(32), 32f, y, normal)
+                        canvas.drawText(row.stbNumber.take(14), 260f, y, normal)
+                        canvas.drawText(row.mobileNumber.take(14), 360f, y, normal)
+                        canvas.drawText(row.area.take(12), 485f, y, normal)
+                        canvas.drawLine(32f, y + 5f, 560f, y + 5f, normal)
+                        y += 20f
+                    }
+                    canvas.drawText("Page " + (pageNumber + 1) + " of " + pageCount, 475f, 820f, normal)
+                    pdf.finishPage(page)
+                }
+                context.contentResolver.openOutputStream(uri)?.use { pdf.writeTo(it) }
+                    ?: throw IllegalStateException("Unable to write the PDF file.")
+                pdf.close()
+                android.widget.Toast.makeText(context, "PDF saved successfully.", android.widget.Toast.LENGTH_SHORT).show()
+            } catch (e: Exception) {
+                android.widget.Toast.makeText(context, e.message ?: "Unable to create PDF.", android.widget.Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    DisposableEffect(Unit) { onDispose { executor.shutdownNow() } }
+
+    fun loadReport() {
+        isLoading = true
+        errorMessage = null
+        executor.execute {
+            try {
+                val requestUrl = BCN_SEARCH_API_URL + "?action=paymentReport&period=" +
+                    java.net.URLEncoder.encode(selectedPeriod, "UTF-8") + "&type=" +
+                    java.net.URLEncoder.encode(selectedType, "UTF-8")
+                val connection = java.net.URL(requestUrl).openConnection() as java.net.HttpURLConnection
+                connection.requestMethod = "GET"
+                connection.connectTimeout = 20000
+                connection.readTimeout = 20000
+                val code = connection.responseCode
+                val response = (if (code in 200..299) connection.inputStream else connection.errorStream)
+                    ?.bufferedReader()?.use { it.readText() }.orEmpty()
+                connection.disconnect()
+                if (code !in 200..299) throw IllegalStateException("Server returned HTTP " + code)
+                val json = org.json.JSONObject(response)
+                if (!json.optBoolean("success", false)) throw IllegalStateException(json.optString("error", "Unable to load report."))
+                val array = json.optJSONArray("rows") ?: org.json.JSONArray()
+                val result = mutableListOf<AdminPaymentRow>()
+                for (i in 0 until array.length()) {
+                    val item = array.getJSONObject(i)
+                    result.add(AdminPaymentRow(
+                        item.optString("customerName"),
+                        item.optString("stbNumber"),
+                        item.optString("mobileNumber"),
+                        item.optString("area")
+                    ))
+                }
+                mainHandler.post { rows = result; isLoading = false }
+            } catch (e: Exception) {
+                mainHandler.post {
+                    errorMessage = e.message ?: "Unable to load report."
+                    rows = emptyList()
+                    isLoading = false
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(selectedPeriod, selectedType) { loadReport() }
+
+    WatermarkedPage {
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    title = { Text("Payments") },
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent)
+                )
+            },
+            containerColor = Color.Transparent
+        ) { padding ->
+            Column(Modifier.fillMaxSize().padding(padding).padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                Box(Modifier.fillMaxWidth()) {
+                    OutlinedButton(onClick = { periodExpanded = true }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Select Period: " + selectedPeriod)
+                    }
+                    DropdownMenu(expanded = periodExpanded, onDismissRequest = { periodExpanded = false }) {
+                        periods.forEach { value ->
+                            DropdownMenuItem(text = { Text(value) }, onClick = { selectedPeriod = value; periodExpanded = false })
+                        }
+                    }
+                }
+                Box(Modifier.fillMaxWidth()) {
+                    OutlinedButton(onClick = { typeExpanded = true }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Select Type: " + selectedType)
+                    }
+                    DropdownMenu(expanded = typeExpanded, onDismissRequest = { typeExpanded = false }) {
+                        types.forEach { value ->
+                            DropdownMenuItem(text = { Text(value) }, onClick = { selectedType = value; typeExpanded = false })
+                        }
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(selectedPeriod + " - " + selectedType + " (" + rows.size + ")", modifier = Modifier.weight(1f), color = Navy, fontWeight = FontWeight.Bold)
+                    IconButton(
+                        enabled = !isLoading && errorMessage == null,
+                        onClick = {
+                            pdfRows = rows.toList()
+                            pdfTitle = selectedPeriod + " - " + selectedType
+                            pdfLauncher.launch("BCN_" + selectedPeriod + "_" + selectedType + ".pdf")
+                        }
+                    ) {
+                        Icon(androidx.compose.material.icons.Icons.Default.PictureAsPdf, contentDescription = "Download PDF", tint = Blue)
+                    }
+                }
+                when {
+                    isLoading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                    errorMessage != null -> Text(errorMessage.orEmpty(), color = MaterialTheme.colorScheme.error)
+                    rows.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text("No customers found for this selection.", color = Color(0xFF526579))
+                    }
+                    else -> {
+                        Row(Modifier.fillMaxWidth().background(Navy).padding(8.dp)) {
+                            Text("Customer Name", Modifier.weight(1.25f), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 10.sp)
+                            Text("STB Number", Modifier.weight(0.85f), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 10.sp)
+                            Text("Mobile Number", Modifier.weight(1f), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 10.sp)
+                            Text("Area", Modifier.weight(0.8f), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 10.sp)
+                        }
+                        androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                            items(rows.size) { index ->
+                                val item = rows[index]
+                                Row(Modifier.fillMaxWidth().background(if (index % 2 == 0) Color.White.copy(alpha = 0.96f) else Color(0xFFEAF1F7)).padding(8.dp)) {
+                                    Text(item.customerName, Modifier.weight(1.25f), color = Navy, fontSize = 10.sp)
+                                    Text(item.stbNumber, Modifier.weight(0.85f), color = Navy, fontSize = 10.sp)
+                                    Text(item.mobileNumber, Modifier.weight(1f), color = Navy, fontSize = 10.sp)
+                                    Text(item.area, Modifier.weight(0.8f), color = Navy, fontSize = 10.sp)
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }

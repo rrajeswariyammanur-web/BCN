@@ -1497,7 +1497,7 @@ private fun AdminPaymentsScreen(onBack: () -> Unit) {
                             pdfLauncher.launch("BCN_" + selectedPeriod + "_" + selectedType + ".pdf")
                         }
                     ) {
-                        Icon(androidx.compose.material.icons.Icons.Default.PictureAsPdf, contentDescription = "Download PDF", tint = Blue)
+                        Text("PDF", color = Color(0xFFB42318), fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
                     }
                 }
                 when {

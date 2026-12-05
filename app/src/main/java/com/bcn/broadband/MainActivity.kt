@@ -1334,11 +1334,10 @@ private fun writePaymentWorkbook(
     sheetXml.append("""<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>""")
     allRows.forEachIndexed { rowIndex, values ->
         val excelRow = rowIndex + 1
-        sheetXml.append("""<row r="\${excelRow}">""")
+        sheetXml.append("""<row r="${excelRow}">""")
         values.forEachIndexed { columnIndex, value ->
             val cellRef = columnName(columnIndex) + excelRow
-            val style = if (rowIndex == 0 || rowIndex == 2) """ s="1"""" else ""
-            sheetXml.append("""<c r="\${cellRef}" t="inlineStr"\${style}><is><t xml:space="preserve">\${xmlEscape(value)}</t></is></c>""")
+            sheetXml.append("""<c r="${cellRef}" t="inlineStr"><is><t xml:space="preserve">${xmlEscape(value)}</t></is></c>""")
         }
         sheetXml.append("</row>")
     }

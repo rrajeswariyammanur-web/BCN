@@ -14,6 +14,9 @@ import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -42,13 +45,26 @@ class MainActivity : ComponentActivity() {
 
 private enum class AgentPage { LOGIN, MENU, SEARCH_CUSTOMER, CUSTOMER_DETAILS, PAYMENT }
 
+private val agentPageSaver = Saver<AgentPage, String>(
+    save = { it.name },
+    restore = { AgentPage.valueOf(it) }
+)
+
+private val customerDetailsSaver = listSaver<List<CustomerDetailField>, String>(
+    save = { fields -> fields.flatMap { listOf(it.label, it.value) } },
+    restore = { saved -> saved.chunked(2).map { CustomerDetailField(it[0], it[1]) } }
+)
+
 @Composable
 fun BCNApp() {
-    var selectedRole by remember { mutableStateOf<String?>(null) }
-    var agentPage by remember { mutableStateOf(AgentPage.MENU) }
-    var selectedCustomerStb by remember { mutableStateOf<String?>(null) }
-    var selectedCustomerDetails by remember { mutableStateOf<List<CustomerDetailField>>(emptyList()) }
-    var loggedInAgentUserId by remember { mutableStateOf<String?>(null) }
+    // Save navigation and agent session across Activity recreation (e.g. screen rotation).
+    var selectedRole by rememberSaveable { mutableStateOf<String?>(null) }
+    var agentPage by rememberSaveable(stateSaver = agentPageSaver) { mutableStateOf(AgentPage.MENU) }
+    var selectedCustomerStb by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedCustomerDetails by rememberSaveable(stateSaver = customerDetailsSaver) {
+        mutableStateOf<List<CustomerDetailField>>(emptyList())
+    }
+    var loggedInAgentUserId by rememberSaveable { mutableStateOf<String?>(null) }
 
     MaterialTheme(
         colorScheme = lightColorScheme(

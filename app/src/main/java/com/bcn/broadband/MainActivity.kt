@@ -65,6 +65,7 @@ fun BCNApp() {
         mutableStateOf<List<CustomerDetailField>>(emptyList())
     }
     var loggedInAgentUserId by rememberSaveable { mutableStateOf<String?>(null) }
+    var loggedInAdminUserId by rememberSaveable { mutableStateOf<String?>(null) }
 
     MaterialTheme(
         colorScheme = lightColorScheme(
@@ -82,6 +83,16 @@ fun BCNApp() {
                     agentPage = AgentPage.LOGIN
                 }
             )
+            selectedRole == "Admin" && loggedInAdminUserId == null ->
+                AdminLoginScreen(
+                    onBack = { selectedRole = null; loggedInAdminUserId = null },
+                    onLoginSuccess = { userId -> loggedInAdminUserId = userId }
+                )
+            selectedRole == "Admin" && loggedInAdminUserId != null ->
+                RolePlaceholder(
+                    role = "Admin Dashboard",
+                    onBack = { selectedRole = null; loggedInAdminUserId = null }
+                )
             selectedRole == "Collection Agents" && agentPage == AgentPage.LOGIN ->
                 AgentLoginScreen(
                     onBack = { selectedRole = null },
@@ -313,6 +324,152 @@ private fun CollectionAgentMenu(onBack: () -> Unit, onSearchCustomer: () -> Unit
 private const val BCN_SEARCH_API_URL =
     "https://script.google.com/macros/s/AKfycbyPTViTFjjlE9ZgEMhbmofHP-Qr9oFPUwT9SvPrgIas8uTMScsZM9b-Ac9tWL5WUcrc8g/exec"
 
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AdminLoginScreen(
+    onBack: () -> Unit,
+    onLoginSuccess: (String) -> Unit
+) {
+    var userId by rememberSaveable { mutableStateOf("") }
+    var password by rememberSaveable { mutableStateOf("") }
+    var isLoading by remember { mutableStateOf(false) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+    val executor = remember { java.util.concurrent.Executors.newSingleThreadExecutor() }
+    val mainHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
+
+    DisposableEffect(Unit) { onDispose { executor.shutdownNow() } }
+
+    fun login() {
+        val enteredUserId = userId.trim()
+        val enteredPassword = password
+        if (enteredUserId.isEmpty() || enteredPassword.isEmpty()) {
+            errorMessage = "Please enter both Admin User ID and Password."
+            return
+        }
+        isLoading = true
+        errorMessage = null
+        executor.execute {
+            try {
+                val payload = org.json.JSONObject()
+                    .put("action", "adminLogin")
+                    .put("userId", enteredUserId)
+                    .put("password", enteredPassword)
+                    .toString()
+                val connection = (java.net.URL(BCN_SEARCH_API_URL).openConnection()
+                    as java.net.HttpURLConnection)
+                connection.requestMethod = "POST"
+                connection.doOutput = true
+                connection.instanceFollowRedirects = false
+                connection.connectTimeout = 20000
+                connection.readTimeout = 20000
+                connection.setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                connection.setRequestProperty("Accept", "application/json")
+                connection.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+
+                var responseCode = connection.responseCode
+                var responseText = if (responseCode in 200..299) connection.inputStream.bufferedReader().use { it.readText() }
+                    else connection.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                if (responseCode in 300..399) {
+                    val redirectUrl = connection.getHeaderField("Location")
+                        ?: throw IllegalStateException("Admin login response redirect was missing.")
+                    connection.disconnect()
+                    val redirected = (java.net.URL(redirectUrl).openConnection() as java.net.HttpURLConnection)
+                    redirected.requestMethod = "GET"
+                    redirected.connectTimeout = 20000
+                    redirected.readTimeout = 20000
+                    responseCode = redirected.responseCode
+                    responseText = if (responseCode in 200..299) redirected.inputStream.bufferedReader().use { it.readText() }
+                        else redirected.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                    redirected.disconnect()
+                } else connection.disconnect()
+
+                if (responseCode !in 200..299) {
+                    throw IllegalStateException("Unable to contact Admin login service (HTTP $responseCode).")
+                }
+                val json = org.json.JSONObject(responseText)
+                if (!json.optBoolean("success", false) || !json.optBoolean("authenticated", false)) {
+                    throw IllegalStateException(json.optString("error", "Invalid Admin User ID or Password."))
+                }
+                val authenticatedUserId = json.optString("userId", enteredUserId)
+                mainHandler.post {
+                    isLoading = false
+                    password = ""
+                    onLoginSuccess(authenticatedUserId)
+                }
+            } catch (exception: Exception) {
+                mainHandler.post {
+                    errorMessage = exception.message ?: "Unable to connect. Please try again."
+                    isLoading = false
+                }
+            }
+        }
+    }
+
+    WatermarkedPage {
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    title = { Text("Admin Login") },
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent)
+                )
+            },
+            containerColor = Color.Transparent
+        ) { padding ->
+            Column(
+                modifier = Modifier.fillMaxSize().padding(padding).padding(horizontal = 24.dp, vertical = 20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(22.dp),
+                    color = Color.White.copy(alpha = 0.96f),
+                    shadowElevation = 4.dp
+                ) {
+                    Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                        Text("Admin Authentication", color = Navy, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                        Text("Sign in using the Admin User ID and Password.", color = Color(0xFF64748B), fontSize = 13.sp)
+                        OutlinedTextField(
+                            value = userId,
+                            onValueChange = { userId = it; errorMessage = null },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("Admin User ID") },
+                            singleLine = true,
+                            enabled = !isLoading,
+                            shape = RoundedCornerShape(12.dp)
+                        )
+                        OutlinedTextField(
+                            value = password,
+                            onValueChange = { password = it; errorMessage = null },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("Password") },
+                            singleLine = true,
+                            enabled = !isLoading,
+                            visualTransformation = PasswordVisualTransformation(),
+                            shape = RoundedCornerShape(12.dp)
+                        )
+                        errorMessage?.let {
+                            Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
+                        }
+                        Button(onClick = { login() }, enabled = !isLoading, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
+                            if (isLoading) {
+                                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = Color.White)
+                                Spacer(Modifier.width(10.dp))
+                            }
+                            Text(if (isLoading) "Verifying..." else "Login")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

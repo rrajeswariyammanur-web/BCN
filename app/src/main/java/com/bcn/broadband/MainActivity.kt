@@ -40,13 +40,14 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class AgentPage { LOGIN, MENU, SEARCH_CUSTOMER, CUSTOMER_DETAILS }
+private enum class AgentPage { LOGIN, MENU, SEARCH_CUSTOMER, CUSTOMER_DETAILS, PAYMENT }
 
 @Composable
 fun BCNApp() {
     var selectedRole by remember { mutableStateOf<String?>(null) }
     var agentPage by remember { mutableStateOf(AgentPage.MENU) }
     var selectedCustomerStb by remember { mutableStateOf<String?>(null) }
+    var selectedCustomerDetails by remember { mutableStateOf<List<CustomerDetailField>>(emptyList()) }
     var loggedInAgentUserId by remember { mutableStateOf<String?>(null) }
 
     MaterialTheme(
@@ -76,7 +77,15 @@ fun BCNApp() {
             selectedRole == "Collection Agents" && agentPage == AgentPage.CUSTOMER_DETAILS ->
                 CustomerDetailsScreen(
                     stbNumber = selectedCustomerStb.orEmpty(),
-                    onBack = { agentPage = AgentPage.SEARCH_CUSTOMER }
+                    onBack = { agentPage = AgentPage.SEARCH_CUSTOMER },
+                    onPayment = { fields -> selectedCustomerDetails = fields; agentPage = AgentPage.PAYMENT }
+                )
+            selectedRole == "Collection Agents" && agentPage == AgentPage.PAYMENT ->
+                PaymentScreen(
+                    customerDetails = selectedCustomerDetails,
+                    agentUserId = loggedInAgentUserId.orEmpty(),
+                    onBack = { agentPage = AgentPage.CUSTOMER_DETAILS },
+                    onPaymentSuccess = { agentPage = AgentPage.SEARCH_CUSTOMER }
                 )
             selectedRole == "Collection Agents" && agentPage == AgentPage.SEARCH_CUSTOMER ->
                 SearchCustomerScreen(
@@ -716,7 +725,8 @@ private data class CustomerDetailField(
 @Composable
 private fun CustomerDetailsScreen(
     stbNumber: String,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onPayment: (List<CustomerDetailField>) -> Unit
 ) {
     var details by remember(stbNumber) { mutableStateOf<List<CustomerDetailField>>(emptyList()) }
     var isLoading by remember(stbNumber) { mutableStateOf(true) }
@@ -843,6 +853,9 @@ private fun CustomerDetailsScreen(
                         )
                     }
                     else -> {
+                        Button(onClick = { onPayment(details) }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
+                            Text("Payment")
+                        }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -895,6 +908,152 @@ private fun CustomerDetailsScreen(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PaymentScreen(
+    customerDetails: List<CustomerDetailField>,
+    agentUserId: String,
+    onBack: () -> Unit,
+    onPaymentSuccess: () -> Unit
+) {
+    fun customerValue(label: String): String =
+        customerDetails.firstOrNull { it.label.equals(label, ignoreCase = true) }?.value.orEmpty()
+    val customerName = customerValue("Customer Name")
+    val mobileNumber = customerValue("Mobile Number")
+    val stbNumber = customerValue("STB Number")
+    val area = customerValue("Area")
+    var remarks by remember { mutableStateOf("") }
+    var amount by remember { mutableStateOf("") }
+    var selectedMonth by remember { mutableStateOf("") }
+    var monthMenuExpanded by remember { mutableStateOf(false) }
+    var isSubmitting by remember { mutableStateOf(false) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+    val months = listOf("JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE", "JULY", "AUGUST", "SEPTEMBER", "OCTOBER", "NOVEMBER", "DECEMBER")
+    val executor = remember { java.util.concurrent.Executors.newSingleThreadExecutor() }
+    val mainHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
+    DisposableEffect(Unit) { onDispose { executor.shutdownNow() } }
+
+    fun submitPayment() {
+        val amountValue = amount.trim().replace(",", "").toDoubleOrNull()
+        if (amountValue == null || amountValue <= 0.0) { errorMessage = "Please enter a valid amount greater than zero."; return }
+        if (selectedMonth.isBlank()) { errorMessage = "Please select a month."; return }
+        if (remarks.length > 100) { errorMessage = "Remarks cannot exceed 100 characters."; return }
+        if (customerName.isBlank() || mobileNumber.isBlank() || stbNumber.isBlank() || agentUserId.isBlank()) {
+            errorMessage = "Customer or agent information is missing. Please go back and try again."; return
+        }
+        isSubmitting = true
+        errorMessage = null
+        executor.execute {
+            try {
+                val payload = org.json.JSONObject()
+                    .put("action", "submitPayment")
+                    .put("customerName", customerName)
+                    .put("mobileNumber", mobileNumber)
+                    .put("stbNumber", stbNumber)
+                    .put("area", area)
+                    .put("agentUserId", agentUserId)
+                    .put("amount", amountValue)
+                    .put("remarks", remarks.trim())
+                    .put("month", selectedMonth)
+                    .toString()
+                val connection = java.net.URL(BCN_SEARCH_API_URL).openConnection() as java.net.HttpURLConnection
+                connection.requestMethod = "POST"
+                connection.doOutput = true
+                connection.instanceFollowRedirects = false
+                connection.connectTimeout = 20000
+                connection.readTimeout = 20000
+                connection.setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                connection.setRequestProperty("Accept", "application/json")
+                connection.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+                var responseCode = connection.responseCode
+                var responseText = if (responseCode in 200..299) connection.inputStream.bufferedReader().use { it.readText() }
+                    else connection.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                if (responseCode in 300..399) {
+                    val redirectUrl = connection.getHeaderField("Location")
+                        ?: throw IllegalStateException("Payment response redirect was missing.")
+                    connection.disconnect()
+                    val redirected = java.net.URL(redirectUrl).openConnection() as java.net.HttpURLConnection
+                    redirected.requestMethod = "GET"
+                    redirected.connectTimeout = 20000
+                    redirected.readTimeout = 20000
+                    responseCode = redirected.responseCode
+                    responseText = if (responseCode in 200..299) redirected.inputStream.bufferedReader().use { it.readText() }
+                        else redirected.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                    redirected.disconnect()
+                } else connection.disconnect()
+                if (responseCode !in 200..299) throw IllegalStateException("Unable to submit payment (HTTP $responseCode).")
+                val json = org.json.JSONObject(responseText)
+                if (!json.optBoolean("success", false)) throw IllegalStateException(json.optString("error", "Payment submission failed."))
+                mainHandler.post { isSubmitting = false; onPaymentSuccess() }
+            } catch (exception: Exception) {
+                mainHandler.post { errorMessage = exception.message ?: "Unable to submit payment. Please try again."; isSubmitting = false }
+            }
+        }
+    }
+
+    WatermarkedPage {
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    title = { Text("Payment") },
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent)
+                )
+            },
+            containerColor = Color.Transparent
+        ) { padding ->
+            Column(Modifier.fillMaxSize().padding(padding).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp), color = Color.White.copy(alpha = 0.96f), shadowElevation = 2.dp) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Text(customerName, color = Navy, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                        Text("Mobile: $mobileNumber", color = Color(0xFF526579), fontSize = 13.sp)
+                        Text("STB: $stbNumber", color = Color(0xFF526579), fontSize = 13.sp)
+                        Text("Area: $area", color = Color(0xFF526579), fontSize = 13.sp)
+                        Text("Agent ID: $agentUserId", color = Color(0xFF526579), fontSize = 13.sp)
+                    }
+                }
+                OutlinedTextField(
+                    value = remarks,
+                    onValueChange = { if (it.length <= 100) { remarks = it; errorMessage = null } },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Remarks (max 100 characters)") },
+                    supportingText = { Text("\${remarks.length}/100") },
+                    minLines = 2, maxLines = 3, enabled = !isSubmitting, shape = RoundedCornerShape(12.dp)
+                )
+                OutlinedTextField(
+                    value = amount,
+                    onValueChange = { amount = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' }; errorMessage = null },
+                    modifier = Modifier.fillMaxWidth(), label = { Text("Amount") },
+                    singleLine = true, enabled = !isSubmitting, shape = RoundedCornerShape(12.dp)
+                )
+                Box(Modifier.fillMaxWidth()) {
+                    OutlinedButton(onClick = { monthMenuExpanded = true }, modifier = Modifier.fillMaxWidth(), enabled = !isSubmitting, shape = RoundedCornerShape(12.dp)) {
+                        Text(if (selectedMonth.isBlank()) "Select Month" else selectedMonth)
+                    }
+                    DropdownMenu(expanded = monthMenuExpanded, onDismissRequest = { monthMenuExpanded = false }) {
+                        months.forEach { month ->
+                            DropdownMenuItem(text = { Text(month) }, onClick = { selectedMonth = month; monthMenuExpanded = false; errorMessage = null })
+                        }
+                    }
+                }
+                errorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }
+                Button(onClick = { submitPayment() }, enabled = !isSubmitting, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
+                    if (isSubmitting) {
+                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = Color.White)
+                        Spacer(Modifier.width(10.dp))
+                    }
+                    Text(if (isSubmitting) "Submitting..." else "Submit Payment")
                 }
             }
         }
